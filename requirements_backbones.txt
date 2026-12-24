@@ -1,0 +1,7 @@
+# Install the PyTorch build for the server's CUDA environment first.
+torch>=2.1
+numpy>=1.23,<3
+scipy>=1.9
+sympy>=1.10
+einops>=0.6
+matplotlib>=3.5
