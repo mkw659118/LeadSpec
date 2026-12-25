@@ -5,6 +5,19 @@ import json
 from pathlib import Path
 import sys
 
+
+def _paper_request(args):
+    return "--mode=leadspec-paper" in args or any(
+        a == "--mode" and b == "leadspec-paper" for a, b in zip(args, args[1:])
+    )
+
+
+# Dispatch before the legacy imports so the server bundle needs only paper dependencies.
+if __name__ == "__main__" and _paper_request(sys.argv[1:]):
+    from exp.leadspec_paper.cli import main as paper_main
+    raise SystemExit(paper_main(sys.argv[1:]))
+
+
 import numpy as np
 
 from configs.DualBranchConfig import (
@@ -98,6 +111,12 @@ def run_experiments(config, spec, window, datamodule, summary):
 
 
 def run(config):
+    if config.mode == "leadspec-paired":
+        from exp.exp_leadspec_paired import run as run_paired
+        return run_paired(config)
+    if config.mode == "leadspec-temporal":
+        from exp.exp_leadspec_temporal_queue import run as run_temporal
+        return run_temporal(config)
     if config.mode == "leadspec-backbones":
         from exp.exp_leadspec_backbones import run as run_backbones
         return run_backbones(config)
@@ -244,8 +263,12 @@ def _parse_args(argv):
                "Paper grid: --mode leadspec --study-stage full. Read-only replay: --mode leadspec --study-stage archive.",
     )
     parser.add_argument("--task", choices=("dual-branch",), help=argparse.SUPPRESS)
-    parser.add_argument("--mode", choices=("audit", "train", "evaluate", "compare", "leadspec", ARC_MODE, "leadspec-response", "leadspec-shared", "leadspec-backbones", "sasc", "lasc-study", "spectral-study", "calibration-study", "weight-study", "lead-study"), default="audit")
+    parser.add_argument("--mode", choices=("audit", "train", "evaluate", "compare", "leadspec", ARC_MODE, "leadspec-response", "leadspec-shared", "leadspec-backbones", "leadspec-temporal", "leadspec-paired", "sasc", "lasc-study", "spectral-study", "calibration-study", "weight-study", "lead-study"), default="audit")
+    parser.add_argument("--pair-model", choices=("NLinear", "iTransformer", "HMformer", "PMDformer"),
+                        help="Complete missing LeadSpec calibration fits for this frozen backbone")
     parser.add_argument("--workers", type=int, default=1, help="Independent CPU workers in leadspec-backbones mode")
+    parser.add_argument("--temporal-model", choices=("HMformer", "PMDformer", "NLinear"),
+                        help="Resume just this model in the existing full temporal experiment")
     parser.add_argument("--sasc-beta", type=float, default=SASC_DEFAULTS.beta, help="Stability strength for --variant SASC")
     parser.add_argument("--sasc-c", type=float, default=SASC_DEFAULTS.c, help="Response scale for --variant SASC")
     parser.add_argument("--study-stage", default="plan",
@@ -311,6 +334,37 @@ def _parse_args(argv):
     args = parser.parse_args(argv)
     supplied = {token.split("=", 1)[0] for token in argv if token.startswith("--")}
     try:
+        if args.pair_model and args.mode != "leadspec-paired":
+            raise ValueError("--pair-model requires --mode leadspec-paired")
+        if args.mode == "leadspec-paired":
+            allowed = {"--mode", "--study-stage", "--pair-model", "--device", "--study-shard"}
+            if supplied - allowed:
+                raise ValueError("Fixed paired protocol. Unsupported options: " + str(sorted(supplied - allowed)))
+            if "--study-stage" not in supplied:
+                args.study_stage = "full"
+            if args.study_stage not in ("plan", "full", "report", "verify"):
+                raise ValueError("Use plan, full, report or verify")
+            if args.study_stage != "full" and (args.pair_model or "--study-shard" in supplied):
+                raise ValueError("Use the full stage to select a worker")
+            return args
+        if args.temporal_model and args.mode != "leadspec-temporal":
+            raise ValueError("--temporal-model requires --mode leadspec-temporal")
+        if args.mode == "leadspec-temporal":
+            allowed = {"--mode", "--study-stage", "--output-dir", "--device", "--temporal-model"}
+            if supplied - allowed:
+                raise ValueError("Fixed temporal protocol. Unsupported options: " + str(sorted(supplied - allowed)))
+            if "--study-stage" not in supplied:
+                args.study_stage = "full"
+            if args.study_stage not in ("plan", "smoke", "full", "verify", "report"):
+                raise ValueError("Use plan, smoke, full, verify or report")
+            if args.temporal_model and args.study_stage != "full":
+                raise ValueError("--temporal-model requires the full study stage")
+            if "--output-dir" not in supplied:
+                args.output_dir = PROJECT_ROOT / "results" / "leadspec_temporal"
+            # Select CUDA when available for the isolated transformer workers.
+            if args.device == "auto" and args.temporal_model not in ("HMformer", "PMDformer"):
+                args.device = "cpu"
+            return args
         if args.mode == "leadspec-backbones":
             from configs.LeadSpecBackbonesConfig import OUTPUT
             allowed = {"--mode", "--study-stage", "--study-shard", "--output-dir", "--device", "--workers"}
@@ -383,7 +437,11 @@ def _parse_args(argv):
 
 
 def main(argv=None):
-    return run(_parse_args(argv))
+    args = sys.argv[1:] if argv is None else list(argv)
+    if _paper_request(args):
+        from exp.leadspec_paper.cli import main as paper_main
+        return paper_main(args)
+    return run(_parse_args(args))
 
 
 if __name__ == "__main__":

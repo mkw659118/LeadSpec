@@ -26,7 +26,7 @@ def name_of(backbone,mode):
     return backbone if mode=="base" else backbone+" + LeadSpec"
 
 
-def main_tex(means,smoke):
+def main_tex(means,smoke,baselines=None):
     caption="统一数据划分和滚动评价下的主预测结果。各列最优值加粗，次优值加下划线。"
     if smoke:
         caption="流程自检，禁止作为论文结果。"
@@ -38,7 +38,7 @@ def main_tex(means,smoke):
            r" &\multicolumn{3}{c}{Abilene}&\multicolumn{3}{c}{G\'EANT}"*2+r"\\",
            r"\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}",
            "方法"+r" & NMAE$\downarrow$ & NRMSE$\downarrow$ & COS$\uparrow$"*4+r"\\",r"\midrule"]
-    methods=list(cfg.BACKBONES[1:])+["TQD","TQD + LeadSpec"]
+    methods=list(cfg.BACKBONES[1:] if baselines is None else baselines)+["TQD","TQD + LeadSpec"]
     for method in methods:
         if method=="TQD":
             lines.append(r"\midrule")
