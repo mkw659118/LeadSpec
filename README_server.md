@@ -1,17 +1,44 @@
 # LeadSpec 服务器实验
 
-这个目录可以独立运行。只需上传 `LeadSpec_server.zip`。默认运行从两条原始流量序列重新训练全部论文模型，仅在同一次运行内部共享相同预测。压缩包没有旧预测、旧权重、历史均值，也无需另装 DATP-Net 工程。
+本地与服务器可以通过 GitHub 同步代码，无需打包。默认运行从两条原始流量序列重新训练全部论文模型，仅在同一次运行内部共享相同预测。无需另装 DATP-Net 工程。
+
+## 同步代码和检查输入
+
+本地提交并推送代码后，在服务器已有仓库中执行以下命令。
+
+```bash
+cd ~/mkw/LeadSpec
+git pull --ff-only
+git log -1 --oneline
+ls -l datasets/LeadSpecReplay/{abilene,geant}.csv datasets/LeadSpecPaper/abilene_later.npz
+```
+
+仓库的 `.gitignore` 排除了数据集。上面三份文件已存在且通过预检时，后续只需拉取代码。若服务器缺少文件，请从本地 `E:\Memo` 按相同相对路径单独复制缺少的文件，保留原始字节。无需复制历史预测和训练日志。
+
+如果服务器尚未放置任何输入，可在本地 PowerShell 中使用下面的命令。将第一行改为平时登录服务器使用的 SSH 目标。已有文件时先检查，避免覆盖。
+
+```powershell
+$server = 'xuke@CUDA12-1-T640-GPU1'
+Set-Location -LiteralPath 'E:\Memo'
+ssh $server 'cd ~/mkw/LeadSpec && mkdir -p datasets/LeadSpecReplay datasets/LeadSpecPaper'
+scp ./datasets/LeadSpecReplay/abilene.csv ./datasets/LeadSpecReplay/geant.csv "${server}:mkw/LeadSpec/datasets/LeadSpecReplay/"
+scp ./datasets/LeadSpecPaper/abilene_later.npz "${server}:mkw/LeadSpec/datasets/LeadSpecPaper/"
+```
 
 ## 在 Linux 服务器运行
 
 建议 Python 3.10 或 3.11，先激活装有 CUDA 版 PyTorch 的环境。建议预留 45 GB 磁盘。若环境中已有配套的 CUDA 版 PyTorch，安装以下依赖会沿用符合条件的版本。
 
 ```bash
-unzip LeadSpec_server.zip
-cd LeadSpec_server
-python -m pip install -r requirements_server.txt
+cd ~/mkw/LeadSpec
+export PYTHON="$(type -P python3 || type -P python)"
+"$PYTHON" -m pip install -r requirements_server.txt
 bash run_all.sh --device cuda:0 --plan
 ```
+
+脚本优先使用显式指定的 `PYTHON`，否则依次查找当前虚拟环境、已激活的 Conda 环境、`python3`、`python`。控制台首行记录实际解释器路径。若当前环境没有安装 PyTorch，先激活服务器上已有的训练环境再检查。可以将 `PYTHON` 设为该环境的 Python 绝对路径。预检成功会显示 GPU 名称、任务总数和 `Data and imports OK`，不会创建训练目录。
+
+若旧版入口提示 `exec: python: not found`，可在原目录执行 `export PYTHON=python3`，再执行上面的预检。若只有 `python` 命令，请先激活对应环境，改为 `export PYTHON=python`。切换环境后需要重新设置 `PYTHON`，也可用 `unset PYTHON` 让新版脚本自动查找。若只发生解释器找不到的错误，训练尚未开始，可以继续使用原定的新目录。
 
 开始正式实验。以下命令会在断开 SSH 后继续运行。目录名 `results/full_01` 必须尚未使用。脚本会自动创建该目录。每次重新从头运行时给一个新的目录名。前台运行可直接执行 `bash run_all.sh --device cuda:0 --run-dir results/full_01`。二选一即可。
 
@@ -40,7 +67,7 @@ nohup bash run_all.sh --device cuda:0 --resume results/full_01 >> full_01.consol
 ```bash
 cat results/full_01/SUCCESS.json
 cat results/full_01/tables/table_II_III_check.json
-python -B tests/verify_paper_results.py results/full_01
+"${PYTHON:-python3}" -B tests/verify_paper_results.py results/full_01
 ```
 
 ## 选项
@@ -48,7 +75,7 @@ python -B tests/verify_paper_results.py results/full_01
 - `bash run_all.sh --device cuda:0 --smoke` 跑通真实数据流。覆盖全部主干、两个网络和两种长度，每次训练仅 1 个种子、1 个批次，TimesNet 缩小到 16 维、前馈层 32 维，错位实验减少排列数。验证集、测试集与后续时段仍完整读取。标记为 `SMOKE_NOT_FOR_PAPER`，不能用作论文结果。
 - `--compact` 适合磁盘有限的服务器，保留全部预测、校准系数及 TQD 主模型最佳权重，其余模型会在内存中恢复最佳状态后输出预测。默认保存每个训练分区的最佳权重。按参数量估计完整权重约 30 GB，另需预留预测与输出空间。
 - `--device cuda:0` 明确使用第一个可见 GPU。若 GPU 不可用，直接报错。可在命令前设置 `CUDA_VISIBLE_DEVICES=2` 选择物理 GPU 2。默认 `auto` 自动选择 GPU 或 CPU。全量实验建议使用 GPU。若只做调试，可选 `--models TQD PatchTST`，只会生成对应实验，单独标记为子集。
-- 脚本在解压后的项目根目录运行。等价 Python 入口是 `python -B -u run_train.py --mode leadspec-paper --device cuda:0`，其余选项通用。上传包只包含该模式所需文件。完整 Memo 工程中的旧训练模式继续保留。
+- 脚本在项目根目录运行。等价 Python 入口是 `python3 -B -u run_train.py --mode leadspec-paper --device cuda:0`，其余选项通用。完整 Memo 工程中的旧训练模式继续保留。
 - `--plan` 仅检查数据校验值、依赖和任务规模。未指定目录时，正式实验与自检分别创建 `results/leadspec_server/run_时间戳` 和 `results/leadspec_server/smoke_时间戳`。
 
 ## 固定实验方案
